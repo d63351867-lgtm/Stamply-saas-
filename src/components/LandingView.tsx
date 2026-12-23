@@ -3,9 +3,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowRight,
   Check,
+  Copy,
   CreditCard,
   Flame,
   Gift,
+  MessageCircle,
   RotateCcw,
   ShieldCheck,
   Smartphone,
@@ -56,6 +58,9 @@ const PLAN_PRICES = {
   growth: { usdMonthly: 19, inrMonthly: 799 },
   pro: { usdMonthly: 49, inrMonthly: 1999 },
 };
+
+const MERCHANT_UPI_ID = '9409607351@fam';
+const MERCHANT_WHATSAPP_DIGITS = '919409607351';
 
 const PLANS: {
   id: PricingPlanId;
@@ -130,7 +135,9 @@ export function LandingView({
   const [checkoutPlan, setCheckoutPlan] = useState<PricingPlanId | null>(null);
   const [checkoutBusiness, setCheckoutBusiness] = useState<string>(store.businessName);
   const [checkoutEmail, setCheckoutEmail] = useState<string>('owner@' + store.businessName.toLowerCase().replace(/[^a-z0-9]/g, '') + '.com');
-  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'card' | 'upi'>('card');
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'card' | 'upi'>('upi');
+  const [checkoutMode, setCheckoutMode] = useState<'paid' | 'trial'>('paid');
+  const [copiedUpi, setCopiedUpi] = useState<boolean>(false);
   const [checkoutSuccess, setCheckoutSuccess] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string>('');
 
@@ -165,6 +172,22 @@ export function LandingView({
     return `₹${discounted.toLocaleString('en-IN')}`;
   };
 
+  const getPlanAmountDueInr = (planId: PricingPlanId) => {
+    const rawMonthly = PLAN_PRICES[planId].inrMonthly;
+    if (rawMonthly === 0) return 0;
+    return pricingBilling === 'annual' ? Math.round(rawMonthly * 0.8) * 12 : rawMonthly;
+  };
+
+  const handleCopyUpi = async () => {
+    try {
+      await navigator.clipboard.writeText(MERCHANT_UPI_ID);
+    } catch {
+      // Fallback ignored in restricted clipboard contexts
+    }
+    setCopiedUpi(true);
+    setTimeout(() => setCopiedUpi(false), 2000);
+  };
+
   const handleSimulatedScan = () => {
     const isCompleting = wallet.currentStamps + 1 >= store.stampGoal;
     const nextIdx = Math.min(store.stampGoal - 1, wallet.currentStamps);
@@ -182,8 +205,23 @@ export function LandingView({
   const handleOpenCheckout = (planId: PricingPlanId) => {
     setCheckoutPlan(planId);
     setCheckoutBusiness(store.businessName);
+    setCheckoutPaymentMethod(pricingCurrency === 'INR' ? 'upi' : 'card');
+    setCheckoutMode('paid');
+    setCopiedUpi(false);
     setCheckoutSuccess(false);
     setCheckoutError('');
+  };
+
+  const handleStartFreeTrial = () => {
+    if (!checkoutPlan) return;
+    const shopName = checkoutBusiness.trim() || store.businessName;
+    const safeEmail = checkoutEmail.trim().includes('@')
+      ? checkoutEmail.trim()
+      : 'owner@' + shopName.toLowerCase().replace(/[^a-z0-9]/g, '') + '.com';
+    setCheckoutMode('trial');
+    onUpgradePlan(checkoutPlan, shopName, safeEmail);
+    setCheckoutSuccess(true);
+    fireRewardConfetti(store.accentColor);
   };
 
   const handleConfirmCheckout = (e: React.FormEvent) => {
@@ -193,6 +231,7 @@ export function LandingView({
       setCheckoutError('Please enter your business name and a valid email address.');
       return;
     }
+    setCheckoutMode('paid');
     onUpgradePlan(checkoutPlan, checkoutBusiness.trim(), checkoutEmail.trim());
     setCheckoutSuccess(true);
     fireRewardConfetti(store.accentColor);
@@ -776,11 +815,17 @@ export function LandingView({
                     </span>
                     <span className="text-sm text-[#6B7280]">/ month</span>
                   </div>
-                  {pricingBilling === 'annual' && plan.id !== 'starter' && (
-                    <p className="text-xs text-[#059669] font-medium mt-1">
-                      Billed annually · 20% discount applied
+                  {pricingBilling === 'annual' && plan.id !== 'starter' ? (
+                    <p className="text-xs text-[#059669] font-medium mt-1 tabular-nums">
+                      {pricingCurrency === 'INR'
+                        ? `Billed ₹${getPlanAmountDueInr(plan.id).toLocaleString('en-IN')}/yr via UPI · 20% off`
+                        : 'Billed annually · 20% discount applied'}
                     </p>
-                  )}
+                  ) : pricingCurrency === 'INR' && plan.id !== 'starter' ? (
+                    <p className="text-xs text-[#059669] font-medium mt-1">
+                      Instant UPI payment or 30-day free trial
+                    </p>
+                  ) : null}
 
                   <ul className="mt-6 space-y-3 border-t border-[#E5E7EB] pt-5">
                     {plan.limits.map((line) => (
@@ -870,143 +915,298 @@ export function LandingView({
       </footer>
 
       {/* Checkout / Upgrade Modal */}
-      {checkoutPlan && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-xl max-w-md w-full overflow-hidden animate-slide-up">
-            <div className="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
-              <div>
-                <h3 className="font-display font-bold text-lg text-[#111827]">
-                  {checkoutSuccess ? 'Subscription activated' : `Upgrade to ${PLANS.find((p) => p.id === checkoutPlan)?.name}`}
-                </h3>
-                <p className="text-xs text-[#6B7280]">
-                  {getPlanDisplayPrice(checkoutPlan)} / month · {pricingBilling} billing ({pricingCurrency})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCheckoutPlan(null)}
-                className="p-2 text-[#6B7280] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {checkoutPlan && (() => {
+        const selectedPlanMeta = PLANS.find((p) => p.id === checkoutPlan);
+        const planName = selectedPlanMeta?.name ?? checkoutPlan;
+        const isInrPaid = pricingCurrency === 'INR' && checkoutPlan !== 'starter';
+        const amountDueInr = getPlanAmountDueInr(checkoutPlan);
+        const upiPayUri = `upi://pay?pa=${MERCHANT_UPI_ID}&pn=Stamply&am=${amountDueInr}&cu=INR`;
+        const shopLabel = checkoutBusiness.trim() || store.businessName;
+        const whatsappText = `Hi! I just paid via UPI for Stamply ${planName}. My Shop Name is: ${shopLabel}.`;
+        const whatsappHref = `https://wa.me/${MERCHANT_WHATSAPP_DIGITS}?text=${encodeURIComponent(
+          whatsappText
+        )}`;
 
-            {checkoutSuccess ? (
-              <div className="p-6 text-center space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-[#ECFDF5] text-[#059669] mx-auto flex items-center justify-center">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
+        return (
+          <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-xl max-w-md w-full overflow-hidden animate-slide-up my-auto">
+              <div className="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
                 <div>
-                  <h4 className="font-display font-bold text-base text-[#111827]">
-                    Welcome to Stamply {PLANS.find((p) => p.id === checkoutPlan)?.name}
-                  </h4>
-                  <p className="text-sm text-[#4B5563] mt-1">
-                    {checkoutBusiness} is now live and synced to your Merchant Studio and Super-Admin dashboard.
+                  <h3 className="font-display font-bold text-lg text-[#111827]">
+                    {checkoutSuccess
+                      ? checkoutMode === 'trial'
+                        ? '30-Day Free Trial Started'
+                        : 'Subscription Activated'
+                      : `Upgrade to ${planName}`}
+                  </h3>
+                  <p className="text-xs text-[#6B7280] tabular-nums">
+                    {isInrPaid
+                      ? `₹${amountDueInr.toLocaleString('en-IN')} ${
+                          pricingBilling === 'annual' ? 'billed annually (Save 20%)' : 'per month'
+                        } · Instant UPI`
+                      : `${getPlanDisplayPrice(checkoutPlan)} / month · ${pricingBilling} billing (${pricingCurrency})`}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCheckoutPlan(null);
-                      onSelectView('merchant');
-                    }}
-                    className="flex-1 py-2.5 rounded-xl bg-[#059669] text-white text-sm font-semibold hover:bg-[#047857] cursor-pointer"
-                  >
-                    Open Merchant Studio
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCheckoutPlan(null)}
-                    className="px-4 py-2.5 rounded-xl bg-[#F3F4F6] text-[#111827] text-sm font-semibold hover:bg-[#E5E7EB] cursor-pointer"
-                  >
-                    Done
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setCheckoutPlan(null)}
+                  className="p-2 text-[#6B7280] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] cursor-pointer"
+                  aria-label="Close modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            ) : (
-              <form onSubmit={handleConfirmCheckout} className="p-6 space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#374151] mb-1">
-                    Business name
-                  </label>
-                  <input
-                    type="text"
-                    value={checkoutBusiness}
-                    onChange={(e) => setCheckoutBusiness(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#059669]"
-                    placeholder="e.g., Hearthstone Coffee"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#374151] mb-1">
-                    Work email
-                  </label>
-                  <input
-                    type="email"
-                    value={checkoutEmail}
-                    onChange={(e) => setCheckoutEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#059669]"
-                    placeholder="owner@yourshop.com"
-                  />
-                </div>
 
-                {checkoutPlan !== 'starter' && (
+              {checkoutSuccess ? (
+                <div className="p-6 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-2xl bg-[#ECFDF5] text-[#059669] mx-auto flex items-center justify-center">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
                   <div>
-                    <span className="block text-xs font-semibold text-[#374151] mb-2">
-                      Demo payment method
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCheckoutPaymentMethod('card')}
-                        className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer ${
-                          checkoutPaymentMethod === 'card'
-                            ? 'border-[#059669] bg-[#ECFDF5] text-[#065F46]'
-                            : 'border-[#E5E7EB] text-[#4B5563]'
-                        }`}
-                      >
-                        <CreditCard className="w-3.5 h-3.5" />
-                        Card
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCheckoutPaymentMethod('upi')}
-                        className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer ${
-                          checkoutPaymentMethod === 'upi'
-                            ? 'border-[#059669] bg-[#ECFDF5] text-[#065F46]'
-                            : 'border-[#E5E7EB] text-[#4B5563]'
-                        }`}
-                      >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        UPI / Local Pay
-                      </button>
+                    <h4 className="font-display font-bold text-base text-[#111827]">
+                      {checkoutMode === 'trial'
+                        ? `Your 30-day free trial of Stamply ${planName} is live`
+                        : `Welcome to Stamply ${planName}`}
+                    </h4>
+                    <p className="text-sm text-[#4B5563] mt-1">
+                      {checkoutMode === 'trial'
+                        ? `No payment due today. ${shopLabel} has full access in Merchant Studio.`
+                        : `${shopLabel} is now live and synced to your Merchant Studio and Super-Admin dashboard.`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckoutPlan(null);
+                        onSelectView('merchant');
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-[#059669] text-white text-sm font-semibold hover:bg-[#047857] cursor-pointer"
+                    >
+                      Open Merchant Studio
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutPlan(null)}
+                      className="px-4 py-2.5 rounded-xl bg-[#F3F4F6] text-[#111827] text-sm font-semibold hover:bg-[#E5E7EB] cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleConfirmCheckout} className="p-6 space-y-4">
+                  <div className="grid grid-cols-1 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">
+                        Shop / Business name
+                      </label>
+                      <input
+                        type="text"
+                        value={checkoutBusiness}
+                        onChange={(e) => setCheckoutBusiness(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#059669]"
+                        placeholder="e.g., Brioche & Rye"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">
+                        Work email
+                      </label>
+                      <input
+                        type="email"
+                        value={checkoutEmail}
+                        onChange={(e) => setCheckoutEmail(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#059669]"
+                        placeholder="owner@yourshop.com"
+                      />
                     </div>
                   </div>
-                )}
 
-                {checkoutError && (
-                  <p className="text-xs text-[#DC2626] font-medium">{checkoutError}</p>
-                )}
+                  {isInrPaid ? (
+                    <div className="space-y-3.5">
+                      {/* Instant UPI Payment Card */}
+                      <div className="bg-[#FAF9F6] border border-[#E5E7EB] rounded-2xl p-4 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-[#111827]">
+                              Instant UPI Payment
+                            </div>
+                            <div className="text-[11px] text-[#6B7280]">
+                              GPay · PhonePe · Paytm · BHIM · FamApp
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <span className="font-mono text-lg font-extrabold text-[#111827] tabular-nums block leading-tight">
+                              ₹{amountDueInr.toLocaleString('en-IN')}
+                            </span>
+                            <span className="text-[10px] text-[#059669] font-semibold">
+                              {pricingBilling === 'annual' ? 'Annual total (20% off)' : 'Monthly plan'}
+                            </span>
+                          </div>
+                        </div>
 
-                <p className="text-[11px] text-[#6B7280]">
-                  Demo checkout only — no real card or UPI charge is processed.
-                </p>
+                        {/* Dynamic Scannable UPI QR Code */}
+                        <div className="flex flex-col sm:flex-row items-center gap-4">
+                          <div className="bg-white p-2.5 rounded-xl border border-[#E5E7EB] shadow-2xs shrink-0">
+                            <QRCodeSVG
+                              value={upiPayUri}
+                              size={128}
+                              fgColor="#111827"
+                              bgColor="#FFFFFF"
+                              level="M"
+                            />
+                          </div>
+                          <div className="flex-1 w-full space-y-2.5">
+                            <div className="text-xs text-[#4B5563] leading-relaxed">
+                              Scan with any UPI app to pay{' '}
+                              <strong className="text-[#111827] tabular-nums">
+                                ₹{amountDueInr.toLocaleString('en-IN')}
+                              </strong>{' '}
+                              directly, or copy our UPI ID below:
+                            </div>
+                            <div className="flex items-center gap-2 bg-white border border-[#E5E7EB] rounded-xl px-3 py-2">
+                              <span className="font-mono text-xs font-semibold text-[#111827] truncate flex-1">
+                                {MERCHANT_UPI_ID}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleCopyUpi}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#ECFDF5] text-[#065F46] hover:bg-[#D1FAE5] transition-colors shrink-0 cursor-pointer"
+                              >
+                                {copiedUpi ? (
+                                  <>
+                                    <Check className="w-3 h-3" />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    Copy
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <a
+                              href={upiPayUri}
+                              className="inline-flex sm:hidden items-center justify-center w-full py-2 rounded-lg text-xs font-semibold border border-[#E5E7EB] bg-white text-[#111827]"
+                            >
+                              Open UPI App on Phone
+                            </a>
+                          </div>
+                        </div>
+                      </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-[#059669] text-white text-sm font-semibold hover:bg-[#047857] transition-colors cursor-pointer"
-                >
-                  {checkoutPlan === 'starter'
-                    ? 'Activate Starter Plan'
-                    : `Complete Demo Upgrade (${getPlanDisplayPrice(checkoutPlan)}/mo)`}
-                </button>
-              </form>
-            )}
+                      {checkoutError && (
+                        <p className="text-xs text-[#DC2626] font-medium">{checkoutError}</p>
+                      )}
+
+                      {/* Primary WhatsApp Confirmation CTA */}
+                      <a
+                        href={whatsappHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          setCheckoutMode('paid');
+                          onUpgradePlan(
+                            checkoutPlan,
+                            shopLabel,
+                            checkoutEmail.trim().includes('@')
+                              ? checkoutEmail.trim()
+                              : 'owner@stamply.app'
+                          );
+                          setCheckoutSuccess(true);
+                          fireRewardConfetti(store.accentColor);
+                        }}
+                        className="w-full py-3 px-4 rounded-xl bg-[#059669] text-white text-sm font-semibold hover:bg-[#047857] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        I&apos;ve Paid — Activate on WhatsApp
+                      </a>
+
+                      {/* Risk-Free 30-Day Trial Option */}
+                      <button
+                        type="button"
+                        onClick={handleStartFreeTrial}
+                        className="w-full py-2.5 px-4 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] text-xs font-semibold hover:bg-[#F9FAFB] transition-colors cursor-pointer"
+                      >
+                        Start 30-Day Free Trial (No Payment Today)
+                      </button>
+
+                      <p className="text-[11px] text-[#6B7280] text-center">
+                        WhatsApp activation opens +91 9409607351 with your plan and shop name pre-filled.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {checkoutPlan !== 'starter' && (
+                        <div>
+                          <span className="block text-xs font-semibold text-[#374151] mb-2">
+                            Demo payment method
+                          </span>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setCheckoutPaymentMethod('card')}
+                              className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer ${
+                                checkoutPaymentMethod === 'card'
+                                  ? 'border-[#059669] bg-[#ECFDF5] text-[#065F46]'
+                                  : 'border-[#E5E7EB] text-[#4B5563]'
+                              }`}
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              Card
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCheckoutPaymentMethod('upi')}
+                              className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer ${
+                                checkoutPaymentMethod === 'upi'
+                                  ? 'border-[#059669] bg-[#ECFDF5] text-[#065F46]'
+                                  : 'border-[#E5E7EB] text-[#4B5563]'
+                              }`}
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              UPI / Local Pay
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {checkoutError && (
+                        <p className="text-xs text-[#DC2626] font-medium">{checkoutError}</p>
+                      )}
+
+                      <p className="text-[11px] text-[#6B7280]">
+                        Demo checkout only — switch currency to INR (₹) for Instant UPI QR checkout.
+                      </p>
+
+                      <button
+                        type="submit"
+                        className="w-full py-3 rounded-xl bg-[#059669] text-white text-sm font-semibold hover:bg-[#047857] transition-colors cursor-pointer"
+                      >
+                        {checkoutPlan === 'starter'
+                          ? 'Activate Starter Plan'
+                          : `Complete Demo Upgrade (${getPlanDisplayPrice(checkoutPlan)}/mo)`}
+                      </button>
+
+                      {checkoutPlan !== 'starter' && (
+                        <button
+                          type="button"
+                          onClick={handleStartFreeTrial}
+                          className="w-full py-2.5 px-4 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] text-xs font-semibold hover:bg-[#F9FAFB] transition-colors cursor-pointer"
+                        >
+                          Start 30-Day Free Trial (No Payment Today)
+                        </button>
+                      )}
+                    </>
+                  )}
+                </form>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
