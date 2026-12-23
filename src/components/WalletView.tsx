@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Check,
+  Cloud,
   Copy,
   CreditCard,
   Flame,
@@ -38,11 +39,24 @@ interface WalletViewProps {
   wallet: WalletCustomerState;
   activePreset: IndustryPresetId;
   language: SupportedLanguage;
+  cloudUserEmail: string | null;
+  cloudSynced: boolean;
   onChangeLanguage: (lang: SupportedLanguage) => void;
   onSelectPreset: (preset: IndustryPresetId) => void;
   onUpdateWallet: (updater: (prev: WalletCustomerState) => WalletCustomerState) => void;
   onRecordActivity: (action: string, pointsDelta?: string) => void;
   onSelectView: (view: AppView) => void;
+  onOpenAuth: () => void;
+  onVerifyPinCloud?: (pin: string) => Promise<{
+    handled: boolean;
+    ok?: boolean;
+    currentStamps?: number;
+    totalVisits?: number;
+    rewardUnlocked?: boolean;
+  }>;
+  onSaveVoucherCloud?: (voucher: VoucherRecord, expiryDays: number) => void;
+  onRedeemVoucherCloud?: (code: string) => void;
+  onIssueGiftCardCloud?: (card: SentGiftCard) => void;
 }
 
 export function WalletView({
@@ -50,11 +64,18 @@ export function WalletView({
   wallet,
   activePreset,
   language,
+  cloudUserEmail,
+  cloudSynced,
   onChangeLanguage,
   onSelectPreset,
   onUpdateWallet,
   onRecordActivity,
   onSelectView,
+  onOpenAuth,
+  onVerifyPinCloud,
+  onSaveVoucherCloud,
+  onRedeemVoucherCloud,
+  onIssueGiftCardCloud,
 }: WalletViewProps) {
   const t = WALLET_TRANSLATIONS[language];
   const [tab, setTab] = useState<WalletTab>('card');
@@ -105,7 +126,38 @@ export function WalletView({
     }));
   };
 
-  const handlePinVerify = () => {
+  const handlePinVerify = async () => {
+    // Prefer server-side bcrypt PIN check via Supabase RPC when connected
+    if (cloudSynced && onVerifyPinCloud) {
+      const rpcResult = await onVerifyPinCloud(pinInput);
+      if (rpcResult.handled) {
+        if (!rpcResult.ok) {
+          setPinError(true);
+          return;
+        }
+        const nextStamps = rpcResult.currentStamps ?? wallet.currentStamps + 1;
+        const completing = Boolean(rpcResult.rewardUnlocked);
+        setPinError(false);
+        setPinModalOpen(false);
+        setPinInput('');
+        setLastStampIdx(Math.max(0, nextStamps - 1));
+        onUpdateWallet((prev) => ({
+          ...prev,
+          currentStamps: nextStamps,
+          totalVisits: rpcResult.totalVisits ?? prev.totalVisits + 1,
+          streakWeeks: prev.streakWeeks === 0 ? 1 : prev.streakWeeks,
+          rewardUnlocked: completing || prev.rewardUnlocked,
+        }));
+        if (completing) {
+          fireRewardConfetti(store.accentColor);
+          setTimeout(() => setTab('rewards'), 650);
+        } else {
+          fireMiniStampBurst(store.accentColor);
+        }
+        return;
+      }
+    }
+
     if (pinInput === store.staffPin) {
       const nextCount = wallet.currentStamps + 1;
       const completing = nextCount >= store.stampGoal;
@@ -163,6 +215,7 @@ export function WalletView({
       lifetimeRewards: prev.lifetimeRewards + 1,
       vouchers: [newVoucher, ...prev.vouchers],
     }));
+    onSaveVoucherCloud?.(newVoucher, prize.expiryDays);
     onRecordActivity(`Won "${prize.title}" via ${source}`, code);
     fireRewardConfetti(store.accentColor);
     setActiveVoucher(newVoucher);
@@ -175,6 +228,7 @@ export function WalletView({
         item.id === v.id ? { ...item, redeemed: true } : item
       ),
     }));
+    onRedeemVoucherCloud?.(v.code);
     onRecordActivity(`Redeemed voucher "${v.title}"`, 'Redeemed');
     setActiveVoucher(null);
     if (store.automations.autoReviewPrompt) {
@@ -204,6 +258,7 @@ export function WalletView({
       giftBalanceUsd: Math.max(0, prev.giftBalanceUsd - giftAmount),
       sentGiftCards: [card, ...prev.sentGiftCards],
     }));
+    onIssueGiftCardCloud?.(card);
     onRecordActivity(`Sent $${giftAmount} gift card to ${card.recipientName}`, card.code);
     setFriendName('');
     setGiftSentNotice(`Gift voucher ${card.code} created for ${card.recipientName}`);
@@ -259,12 +314,27 @@ export function WalletView({
             </div>
 
             <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
-              <h2 className="font-display font-bold text-base text-[#111827]">
-                Live demo controls
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-base text-[#111827]">
+                  {cloudUserEmail ? 'Cloud wallet connected' : 'Live demo controls'}
+                </h2>
+                <Cloud className={`w-4 h-4 ${cloudSynced ? 'text-[#059669]' : 'text-[#9CA3AF]'}`} />
+              </div>
               <p className="text-xs text-[#6B7280] leading-relaxed">
-                Test the full loyalty cycle instantly. Every stamp and redemption syncs live to the Merchant Command Center.
+                {cloudUserEmail
+                  ? `Signed in as ${cloudUserEmail}. Stamps, vouchers, and gift cards sync to Supabase.`
+                  : 'Test the full loyalty cycle locally. Connect Supabase anytime to persist real customer accounts.'}
               </p>
+              {!cloudUserEmail && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="w-full py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] text-xs font-semibold cursor-pointer hover:bg-[#F9FAFB] inline-flex items-center justify-center gap-1.5"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-[#059669]" />
+                  Sign In with Supabase
+                </button>
+              )}
               <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E7EB] flex items-center justify-between">
                 <span className="text-xs text-[#4B5563]">Staff Verification PIN</span>
                 <span className="font-mono text-sm font-bold text-[#111827] tracking-[0.2em]">

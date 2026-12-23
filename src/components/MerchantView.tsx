@@ -14,8 +14,10 @@ import {
 import {
   BarChart3,
   Check,
+  Cloud,
   Download,
   Gift,
+  LogOut,
   MessageSquare,
   Plus,
   Printer,
@@ -49,10 +51,18 @@ type MerchantTab =
 interface MerchantViewProps {
   store: StoreConfig;
   activePreset: IndustryPresetId;
+  cloudUserEmail: string | null;
+  cloudSyncing: boolean;
+  cloudMerchantId: string | null;
+  cloudNotice: string;
   onSelectPreset: (preset: IndustryPresetId) => void;
   onUpdateStore: (updater: (prev: StoreConfig) => StoreConfig) => void;
   onSendWinBack: (customerIds: string[], channel: 'WhatsApp' | 'SMS', message: string) => void;
   onSelectView: (view: AppView) => void;
+  onOpenAuth: () => void;
+  onSignOutCloud: () => void;
+  onSyncStoreToCloud: () => void;
+  onPublishGiftCardCloud?: (card: GiftCardProduct) => void;
 }
 
 const ACCENT_SWATCHES = [
@@ -72,10 +82,18 @@ const PRIZE_COLORS = ['#059669', '#F59E0B', '#111827', '#0F766E', '#C2410C', '#B
 export function MerchantView({
   store,
   activePreset,
+  cloudUserEmail,
+  cloudSyncing,
+  cloudMerchantId,
+  cloudNotice,
   onSelectPreset,
   onUpdateStore,
   onSendWinBack,
   onSelectView,
+  onOpenAuth,
+  onSignOutCloud,
+  onSyncStoreToCloud,
+  onPublishGiftCardCloud,
 }: MerchantViewProps) {
   const [activeTab, setActiveTab] = useState<MerchantTab>('analytics');
   const [savedNotice, setSavedNotice] = useState<string>('');
@@ -212,6 +230,7 @@ export function MerchantView({
       ...prev,
       giftCards: [newCard, ...prev.giftCards],
     }));
+    onPublishGiftCardCloud?.(newCard);
     flashSaved('Digital pass published to Customer Wallet');
     setGcTitle('');
   };
@@ -333,11 +352,42 @@ export function MerchantView({
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {savedNotice && (
+            {(savedNotice || cloudNotice) && (
               <span className="text-xs font-semibold text-[#059669] bg-[#ECFDF5] px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5" />
-                {savedNotice}
+                {savedNotice || cloudNotice}
               </span>
+            )}
+            {cloudUserEmail ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onSyncStoreToCloud}
+                  disabled={cloudSyncing}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-[#059669]" />
+                  {cloudSyncing ? 'Syncing...' : cloudMerchantId ? 'Sync to Cloud' : 'Save Store to Cloud'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onSignOutCloud}
+                  title={`Signed in as ${cloudUserEmail}`}
+                  className="p-2 rounded-xl bg-white border border-[#E5E7EB] text-[#4B5563] hover:text-[#111827] cursor-pointer"
+                  aria-label="Sign out of Supabase"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-3.5 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Cloud className="w-3.5 h-3.5 text-[#059669]" />
+                Connect Supabase
+              </button>
             )}
             <button
               type="button"
