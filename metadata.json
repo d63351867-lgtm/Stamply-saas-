@@ -1,0 +1,6 @@
+{
+  "name": "Stamply",
+  "description": "QR loyalty, gamified rewards, digital gift cards, and repeat-customer growth platform for local businesses worldwide.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
